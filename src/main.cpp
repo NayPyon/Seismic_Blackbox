@@ -100,24 +100,23 @@ void readMPU6050() {
   }
 }
 
-void logToBlackbox(const __FlashStringHelper* eventTag) {
+void logToBlackbox(const char* eventLabel, const char* valveStatus) {
   if (!sdReady) return;
 
   File logFile = SD.open("blackbox.csv", FILE_WRITE);
   if (logFile) {
-    logFile.print(millis());
-    logFile.print(',');
-    logFile.print(eventTag);
-    logFile.print(',');
-    logFile.print(ax, 2);
-    logFile.print(',');
-    logFile.print(ay, 2);
-    logFile.print(',');
-    logFile.print(az, 2);
-    logFile.print(',');
-    logFile.print(vibrationG, 2);
-    logFile.print(',');
-    logFile.println(thresholdG, 2);
+    char row[75];
+    char strDetik[10], strVib[8], strThresh[8];
+
+    // Ubah angka desimal ke teks rapi agar kolom sejajar
+    dtostrf(millis() / 1000.0f, 4, 1, strDetik);
+    dtostrf(vibrationG, 4, 2, strVib);
+    dtostrf(thresholdG, 4, 2, strThresh);
+
+    snprintf(row, sizeof(row), "%s dtk | %-17s | %s g  | %s g | %s",
+             strDetik, eventLabel, strVib, strThresh, valveStatus);
+
+    logFile.println(row);
     logFile.close();
   } else {
     Serial.println(F("[SD ERROR] Gagal menulis ke blackbox.csv!"));
@@ -139,7 +138,7 @@ void triggerAlarm(uint32_t now) {
   Serial.println(F("Aksi: Katup Gas DITUTUP (90 deg) & Log Blackbox dimulai."));
   Serial.println(F("========================================="));
 
-  logToBlackbox(F("QUAKE_TRIGGER"));
+  logToBlackbox("GEMPA TERDETEKSI", "TERTUTUP");
 }
 
 void resetSystem() {
@@ -163,7 +162,7 @@ void resetSystem() {
   digitalWrite(PIN_ALARM, LOW);
 
   Serial.println(F("\n[OK] Sistem di-reset. Katup Gas DIBUKA. Status: AMAN.\n"));
-  logToBlackbox(F("SYSTEM_RESET"));
+  logToBlackbox("SISTEM DI-RESET", "TERBUKA");
 }
 
 // =========================================================================
@@ -189,7 +188,8 @@ void setup() {
     if (!SD.exists("blackbox.csv")) {
       File f = SD.open("blackbox.csv", FILE_WRITE);
       if (f) {
-        f.println(F("Timestamp_ms,Event,AccelX_g,AccelY_g,AccelZ_g,Vibration_g,Threshold_g"));
+        f.println(F("Waktu    | Kejadian          | Getaran | Batas  | Katup Gas"));
+        f.println(F("-------------------------------------------------------------"));
         f.close();
       }
     }
@@ -252,7 +252,7 @@ void loop() {
         // Rekam & tampilkan log tiap 2 detik saja selama gempa aktif
         if (now - lastLogTime >= LOG_INTERVAL_MS) {
           lastLogTime = now;
-          logToBlackbox(F("QUAKE_ACTIVE"));
+          logToBlackbox("GEMPA BERLANGSUNG", "TERTUTUP");
           Serial.print(F("[BLACKBOX] X:")); Serial.print(ax, 2);
           Serial.print(F(" Y:")); Serial.print(ay, 2);
           Serial.print(F(" Z:")); Serial.print(az, 2);
@@ -295,4 +295,27 @@ void loop() {
     }
   }
   lastBtnReading = reading;
+
+  // 4. Baca Perintah 'READ' dari Serial Monitor (UART RX)
+  if (Serial.available() > 0) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd.equalsIgnoreCase("READ")) {
+      if (sdReady) {
+        File readFile = SD.open("blackbox.csv");
+        if (readFile) {
+          Serial.println(F("\n--- RIWAYAT BLACKBOX GEMPA (SPI MICROSD) ---"));
+          while (readFile.available()) {
+            Serial.write(readFile.read());
+          }
+          readFile.close();
+          Serial.println(F("--- AKHIR DATA BLACKBOX ---\n"));
+        } else {
+          Serial.println(F("[SD ERROR] File blackbox.csv tidak ditemukan!"));
+        }
+      } else {
+        Serial.println(F("[WARN] MicroSD tidak aktif."));
+      }
+    }
+  }
 }
